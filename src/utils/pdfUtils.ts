@@ -2,6 +2,24 @@ import { PDFDocument, PDFPage, rgb } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import jsQR from "jsqr";
 import { isKnownInvoiceType } from "./invoiceUtils";
+
+/**
+ * 检查页面内容流是否能被 pdf-lib 正确解析。
+ * 部分发票（如京东数电票）的 /Contents 引用无法解析，直接 embedPage 会得到空白页。
+ */
+function pageHasReadableContents(page: PDFPage): boolean {
+  try {
+    const contents = page.node.Contents();
+    if (!contents) return false;
+    const size = (contents as any).size;
+    if (typeof size === "function") {
+      return size.call(contents) > 0;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 import type {
   InvoiceCell,
   PdfPageData,
@@ -129,6 +147,7 @@ export async function processFiles(files: File[]): Promise<PdfPageData[]> {
     try {
       const page = pdfDoc.getPage(j);
       const pdfjsPage = await pdfjsDocument.getPage(j + 1);
+      const needsRasterize = !pageHasReadableContents(page);
       const cropBox = page.getCropBox();
       let width: number, height: number, processedPage: PDFPage;
 
@@ -168,6 +187,7 @@ export async function processFiles(files: File[]): Promise<PdfPageData[]> {
         sourceFile: file.name,
         pageNumber: 1,
         originalPageIndex: 0,
+        needsRasterize,
       });
     } catch (pageError) {
       console.error(`处理文件 ${file.name} 第 1 页时出错:`, pageError);
@@ -768,10 +788,10 @@ export async function createMergedDocument(
 
       try {
         const pageData = allPages[pageIndex];
-        const { page, pdfjsPage, sourceFile } = pageData;
+        const { page, pdfjsPage, sourceFile, needsRasterize } = pageData;
         const position = layout.positions[j];
 
-        if (shouldRasterizeForMerge(sourceFile)) {
+        if (needsRasterize || shouldRasterizeForMerge(sourceFile)) {
           const jpegBytes = await renderPdfjsPageToJpegBytes(pdfjsPage);
           const image = await outputPdfDoc.embedJpg(jpegBytes);
           newPage.drawImage(image, {

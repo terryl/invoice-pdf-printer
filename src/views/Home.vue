@@ -376,7 +376,8 @@ const toggleDeletion = (index: number): void => {
 };
 
 const selectPageFromList = (index: number): void => {
-  targetPageIndex.value = index;
+  // 合并后的每页排布 2 张发票，列表索引需换算为合并文档的页索引
+  targetPageIndex.value = Math.floor(index / 2);
   targetPageTrigger.value += 1;
 };
 

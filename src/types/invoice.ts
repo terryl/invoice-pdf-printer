@@ -20,6 +20,7 @@ export interface PdfPageData {
   sourceFile: string;
   pageNumber: number;
   originalPageIndex: number; // 页面在原始文档中的索引
+  needsRasterize?: boolean; // 页面内容流无法被 pdf-lib 正确解析时，合并阶段需光栅化
 }
 
 export interface PageSize {
