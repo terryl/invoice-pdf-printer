@@ -1,6 +1,7 @@
 import { PDFDocument, PDFPage, rgb } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import jsQR from "jsqr";
+import { isKnownInvoiceType } from "./invoiceUtils";
 import type {
   InvoiceCell,
   PdfPageData,
@@ -231,6 +232,14 @@ async function extractSinglePageData(
       // 如果文本提取的金额大于二维码中的金额（通常二维码中是不含税金额），则使用文本中的金额
       if (isNaN(parsedQrAmount) || parsedTextAmount > parsedQrAmount) {
         invoiceInfo.amount = amountFromText;
+      }
+    }
+
+    // 二维码中的发票类型代码可能未被识别（如数电票的 31），此时回退到文本识别
+    if (!invoiceInfo.type || !isKnownInvoiceType(invoiceInfo.type)) {
+      const typeFromText = extractInvoiceType(fullText);
+      if (typeFromText) {
+        invoiceInfo.type = typeFromText;
       }
     }
 
@@ -529,6 +538,9 @@ async function enhanceInvoiceInfo(
  */
 function extractInvoiceType(text: string): string {
   const typePatterns = [
+    // 数电票（全电发票）抬头：电子发票（增值税专用发票）/ 电子发票（普通发票）
+    { pattern: /电子发票\s*[（(]\s*增值税专用发票\s*[）)]/i, type: "31" },
+    { pattern: /电子发票\s*[（(]\s*(?:增值税)?普通发票\s*[）)]/i, type: "32" },
     { pattern: /增值税专用发票/i, type: "01" },
     { pattern: /增值税普通发票/i, type: "10" },
     { pattern: /普通发票/i, type: "04" },
@@ -653,21 +665,7 @@ function extractDateFromTextMap(textMap: any[]): string {
  * 从文本位置映射中提取发票类型（更精确）
  */
 function extractTypeFromTextMap(textMap: any[]): string {
-  const typePatterns = [
-    { keywords: ["增值税专用发票"], type: "01" },
-    { keywords: ["增值税普通发票"], type: "10" },
-    { keywords: ["普通发票"], type: "04" },
-  ];
-
-  for (const { keywords, type } of typePatterns) {
-    for (const keyword of keywords) {
-      if (textMap.some((item) => item.text.includes(keyword))) {
-        return type;
-      }
-    }
-  }
-
-  return "";
+  return extractInvoiceType(textMap.map((item) => item.text).join(" "));
 }
 
 /**
