@@ -1,6 +1,30 @@
-import { kv } from "@vercel/kv";
+import { createClient, type VercelKV } from "@vercel/kv";
 
 export const config = { runtime: "edge" };
+
+// 兼容 Vercel Upstash 集成带自定义前缀的环境变量名（如 UPSTASH_KV_INVO_*）
+const KV_ENV_KEYS = {
+  url: ["KV_REST_API_URL", "UPSTASH_KV_INVO_KV_REST_API_URL"],
+  token: ["KV_REST_API_TOKEN", "UPSTASH_KV_INVO_KV_REST_API_TOKEN"],
+};
+
+let kvClient: VercelKV | null = null;
+
+const getKv = (): VercelKV | null => {
+  if (kvClient) return kvClient;
+
+  const url = KV_ENV_KEYS.url
+    .map((key) => process.env[key])
+    .find((value): value is string => Boolean(value));
+  const token = KV_ENV_KEYS.token
+    .map((key) => process.env[key])
+    .find((value): value is string => Boolean(value));
+
+  if (!url || !token) return null;
+
+  kvClient = createClient({ url, token });
+  return kvClient;
+};
 
 export default async function handler(req: Request): Promise<Response> {
   const headers = { "Content-Type": "application/json" };
@@ -8,7 +32,9 @@ export default async function handler(req: Request): Promise<Response> {
     let memoryCount = 0;
     const getCount = async (): Promise<number> => {
       try {
-        const total = await kv.get<number>("invoice_total_count");
+        const client = getKv();
+        if (!client) return memoryCount;
+        const total = await client.get<number>("invoice_total_count");
         return total ?? memoryCount;
       } catch {
         return memoryCount;
@@ -16,9 +42,14 @@ export default async function handler(req: Request): Promise<Response> {
     };
     const addCount = async (delta: number): Promise<number> => {
       try {
-        const current = (await kv.get<number>("invoice_total_count")) ?? 0;
+        const client = getKv();
+        if (!client) {
+          memoryCount += delta;
+          return memoryCount;
+        }
+        const current = (await client.get<number>("invoice_total_count")) ?? 0;
         const next = current + delta;
-        await kv.set("invoice_total_count", next);
+        await client.set("invoice_total_count", next);
         memoryCount = next;
         return next;
       } catch {
