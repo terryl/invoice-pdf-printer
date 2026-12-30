@@ -3,23 +3,19 @@ import { createClient, type VercelKV } from "@vercel/kv";
 export const config = { runtime: "edge" };
 
 let kvClient: VercelKV | null = null;
-let lastKvError = "";
-
-const resolveKvConfig = () => {
-  const url =
-    process.env.KV_REST_API_URL ||
-    process.env.UPSTASH_KV_INVO_KV_REST_API_URL;
-  const token =
-    process.env.KV_REST_API_TOKEN ||
-    process.env.UPSTASH_KV_INVO_KV_REST_API_TOKEN;
-  return { url, token };
-};
 
 const getKv = (): VercelKV | null => {
   if (kvClient) return kvClient;
 
-  // 显式读取，确保 Edge Runtime 构建时可正确注入环境变量
-  const { url, token } = resolveKvConfig();
+  // 优先使用带前缀的 Upstash 集成变量（UPSTASH_KV_INVO_*），
+  // 兼容旧的 KV_REST_API_* 变量名（可能仍指向已失效的旧实例）
+  const url =
+    process.env.UPSTASH_KV_INVO_KV_REST_API_URL ||
+    process.env.KV_REST_API_URL;
+  const token =
+    process.env.UPSTASH_KV_INVO_KV_REST_API_TOKEN ||
+    process.env.KV_REST_API_TOKEN;
+
   if (!url || !token) return null;
 
   kvClient = createClient({ url, token });
@@ -29,21 +25,14 @@ const getKv = (): VercelKV | null => {
 export default async function handler(req: Request): Promise<Response> {
   const headers = { "Content-Type": "application/json" };
   try {
-    const debug = new URL(req.url).searchParams.get("debug") === "1";
     let memoryCount = 0;
-    let lastQueryOk = false;
     const getCount = async (): Promise<number> => {
       try {
         const client = getKv();
-        if (!client) {
-          lastKvError = "missing KV env";
-          return memoryCount;
-        }
+        if (!client) return memoryCount;
         const total = await client.get<number>("invoice_total_count");
-        lastQueryOk = true;
         return total ?? memoryCount;
-      } catch (err: any) {
-        lastKvError = err?.message || String(err);
+      } catch {
         return memoryCount;
       }
     };
@@ -51,49 +40,25 @@ export default async function handler(req: Request): Promise<Response> {
       try {
         const client = getKv();
         if (!client) {
-          lastKvError = "missing KV env";
           memoryCount += delta;
           return memoryCount;
         }
         const current = (await client.get<number>("invoice_total_count")) ?? 0;
         const next = current + delta;
         await client.set("invoice_total_count", next);
-        lastQueryOk = true;
         memoryCount = next;
         return next;
-      } catch (err: any) {
-        lastKvError = err?.message || String(err);
+      } catch {
         memoryCount += delta;
         return memoryCount;
       }
     };
     if (req.method === "GET") {
       const total = await getCount();
-      const data: any = { totalCount: total };
-      if (debug) {
-        const { url, token } = resolveKvConfig();
-        data.debug = {
-          has_KV_REST_API_URL: Boolean(process.env.KV_REST_API_URL),
-          has_KV_REST_API_TOKEN: Boolean(process.env.KV_REST_API_TOKEN),
-          has_prefixed_url: Boolean(
-            process.env.UPSTASH_KV_INVO_KV_REST_API_URL
-          ),
-          has_prefixed_token: Boolean(
-            process.env.UPSTASH_KV_INVO_KV_REST_API_TOKEN
-          ),
-          envKeys: Object.keys(process.env).filter((key) =>
-            /KV|UPSTASH|REDIS/i.test(key)
-          ),
-          urlHost: url ? new URL(url).host : null,
-          tokenLength: token?.length ?? 0,
-          ok: lastQueryOk,
-          error: lastKvError,
-        };
-      }
-      return new Response(JSON.stringify({ success: true, data }), {
-        status: 200,
-        headers,
-      });
+      return new Response(
+        JSON.stringify({ success: true, data: { totalCount: total } }),
+        { status: 200, headers }
+      );
     }
     if (req.method === "POST") {
       const body = await req.json().catch(() => null);
