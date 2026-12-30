@@ -2,23 +2,18 @@ import { createClient, type VercelKV } from "@vercel/kv";
 
 export const config = { runtime: "edge" };
 
-// 兼容 Vercel Upstash 集成带自定义前缀的环境变量名（如 UPSTASH_KV_INVO_*）
-const KV_ENV_KEYS = {
-  url: ["KV_REST_API_URL", "UPSTASH_KV_INVO_KV_REST_API_URL"],
-  token: ["KV_REST_API_TOKEN", "UPSTASH_KV_INVO_KV_REST_API_TOKEN"],
-};
-
 let kvClient: VercelKV | null = null;
 
 const getKv = (): VercelKV | null => {
   if (kvClient) return kvClient;
 
-  const url = KV_ENV_KEYS.url
-    .map((key) => process.env[key])
-    .find((value): value is string => Boolean(value));
-  const token = KV_ENV_KEYS.token
-    .map((key) => process.env[key])
-    .find((value): value is string => Boolean(value));
+  // 显式读取，确保 Edge Runtime 构建时可正确注入环境变量
+  const url =
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_KV_INVO_KV_REST_API_URL;
+  const token =
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_KV_INVO_KV_REST_API_TOKEN;
 
   if (!url || !token) return null;
 
